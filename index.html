@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<!-- saved from url=(0030)file:///D:/X8/chat-digest.html -->
+<html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat Digest – WhatsApp summariser</title>
+<link rel="preconnect" href="https://fonts.googleapis.com/">
+<link href="./index_files/css2" rel="stylesheet">
+<script src="./index_files/jspdf.umd.min.js.download"></script>
+<style>
+:root{--bg:#eef2ee;--card:#fff;--ink:#16231f;--mute:#5b6b65;--line:#d3dcd6;--acc:#0b6e5a;--acc-ink:#fff;--bubble:#dff3e4;--err:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#101815;--card:#18231f;--ink:#e6efe9;--mute:#97a8a0;--line:#2b3b35;--acc:#3fbf9f;--acc-ink:#07201a;--bubble:#1f3a31;--err:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'Instrument Sans',system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 64px}
+h1{font-size:2rem;line-height:1.1;margin:12px 0 6px;letter-spacing:-.02em}
+.sub{color:var(--mute);margin:0 0 20px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+h2{font-size:1.05rem;margin:0 0 10px}
+label{display:block;font-size:.85rem;color:var(--mute);margin:10px 0 4px}
+input,select,textarea,button{font:inherit;color:inherit}
+input,select,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:520px){.row{grid-template-columns:1fr}}
+button{border:0;border-radius:8px;padding:11px 16px;font-weight:600;cursor:pointer;background:var(--acc);color:var(--acc-ink)}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.stat{background:var(--bubble);border-radius:10px;padding:10px 12px;margin-top:12px;font-size:.92rem}
+.err{color:var(--err);font-weight:500;margin-top:10px}
+#out{white-space:normal;line-height:1.6}
+#out h3{margin:14px 0 4px;font-size:1.02rem}
+#out ul{margin:4px 0 8px;padding-left:20px}
+.hint{font-size:.85rem;color:var(--mute)}
+details{margin-top:8px;font-size:.92rem}
+summary{cursor:pointer;color:var(--acc);font-weight:600}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Chat Digest</h1>
+<p class="sub">Summarise an exported WhatsApp chat for any time window, ask questions about it, and save the result as a PDF. Everything runs in your browser.</p>
+
+<section>
+<h2>1. Add your free AI key</h2>
+<div class="row">
+<div><label for="prov">Provider</label>
+<select id="prov"><option value="gemini">Google Gemini (free tier)</option><option value="groq">Groq (free tier)</option></select></div>
+<div><label for="model">Model</label><input id="model"></div>
+</div>
+<label for="key">API key (stored only in this browser)</label>
+<input id="key" type="password" autocomplete="off" placeholder="Paste your key">
+<details><summary>How to get a free key</summary>
+<p class="hint">Gemini: sign in at aistudio.google.com and choose "Get API key". Groq: sign in at console.groq.com and open "API Keys". Your key goes directly to the provider and never to any other server.</p></details>
+</section>
+
+<section>
+<h2>2. Upload the exported chat</h2>
+<p class="hint">In WhatsApp, open the chat, tap ⋮ (or the chat name on iPhone) → More → Export chat → Without media. Save the .txt file, then choose it here.</p>
+<input id="file" type="file" accept=".txt,text/plain">
+<label for="dfmt">Date order in the file</label>
+<select id="dfmt"><option value="auto">Detect automatically</option><option value="dmy">Day / Month / Year</option><option value="mdy">Month / Day / Year</option></select>
+<div id="info" class="stat hidden"></div>
+</section>
+
+<section>
+<h2>3. Choose what to cover</h2>
+<label for="mode">Time window</label>
+<select id="mode">
+<option value="hours">Last few hours of the chat</option>
+<option value="range">Between two dates</option>
+<option value="all">Entire chat</option>
+</select>
+<div id="mHours"><label for="hrs">Hours (counted back from the latest message)</label><input id="hrs" type="number" min="1" value="6"></div>
+<div id="mRange" class="row hidden">
+<div><label for="from">From</label><input id="from" type="datetime-local"></div>
+<div><label for="to">To</label><input id="to" type="datetime-local"></div>
+</div>
+<div id="cnt" class="hint" style="margin-top:8px"></div>
+<label for="q">Question (leave empty for a full summary)</label>
+<textarea id="q" rows="2" placeholder="e.g. What was decided about the meeting on Friday?"></textarea>
+<div class="actions"><button id="go">Summarise</button></div>
+<div id="err" class="err" role="alert"></div>
+</section>
+
+<section id="res" class="hidden">
+<h2 id="rt">Result</h2>
+<div id="out"></div>
+<div class="actions">
+<button class="alt" id="copy">Copy text</button>
+<button class="alt" id="share">Share</button>
+<button id="pdf">Download PDF</button>
+</div>
+</section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let msgs=[],lastText='',lastTitle='';
+const DEF={gemini:'gemini-2.5-flash',groq:'llama-3.3-70b-versatile'};
+
+// ---------- settings ----------
+function store(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function load(k){try{return localStorage.getItem(k)||''}catch(e){return ''}}
+$('prov').value=load('cd_prov')||'gemini';
+$('model').value=load('cd_model_'+$('prov').value)||DEF[$('prov').value];
+$('key').value=load('cd_key_'+$('prov').value);
+$('prov').onchange=()=>{const p=$('prov').value;store('cd_prov',p);$('model').value=load('cd_model_'+p)||DEF[p];$('key').value=load('cd_key_'+p)};
+$('model').onchange=()=>store('cd_model_'+$('prov').value,$('model').value.trim());
+$('key').onchange=()=>store('cd_key_'+$('prov').value,$('key').value.trim());
+$('mode').onchange=()=>{const m=$('mode').value;$('mHours').classList.toggle('hidden',m!=='hours');$('mRange').classList.toggle('hidden',m!=='range');count()};
+['hrs','from','to'].forEach(i=>$(i).oninput=count);
+
+// ---------- parsing ----------
+const LINE=/^[\u200e\u200f]?\[?(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4}),?\s+(\d{1,2}):(\d{2})(?::\d{2})?[\s\u202f]*([AaPp]\.?[Mm]\.?)?\]?\s*(?:-\s)?(.*)$/;
+function parse(text,fmt){
+  const lines=text.replace(/\r/g,'').split('\n');
+  const raw=[];
+  for(const l of lines){
+    const m=l.match(LINE);
+    if(m){raw.push({a:+m[1],b:+m[2],y:+m[3],h:+m[4],mi:+m[5],ap:m[6],rest:m[7]})}
+    else if(raw.length){raw[raw.length-1].rest+='\n'+l}
+  }
+  let dmy=true;
+  if(fmt==='mdy')dmy=false;
+  else if(fmt==='auto'){
+    const aMax=Math.max(0,...raw.map(r=>r.a)),bMax=Math.max(0,...raw.map(r=>r.b));
+    dmy=!(bMax<=12&&aMax>12?false:(aMax<=12&&bMax>12));
+    if(aMax>12)dmy=true;else if(bMax>12)dmy=false;
+  }
+  const out=[];
+  for(const r of raw){
+    const i=r.rest.indexOf(': ');
+    if(i<1||i>60)continue; // system message
+    let h=r.h;
+    if(r.ap){const pm=/p/i.test(r.ap);if(pm&&h<12)h+=12;if(!pm&&h===12)h=0}
+    const y=r.y<100?2000+r.y:r.y,d=dmy?r.a:r.b,mo=dmy?r.b:r.a;
+    const dt=new Date(y,mo-1,d,h,r.mi);
+    if(isNaN(dt))continue;
+    const body=r.rest.slice(i+2).replace(/[\u200e\u200f\u202f]/g,'').trim();
+    if(!body||/^<?(media omitted|image omitted|video omitted|sticker omitted|audio omitted|GIF omitted)>?$/i.test(body))continue;
+    out.push({t:dt,who:r.rest.slice(0,i).replace(/[\u200e\u200f~]/g,'').trim(),text:body});
+  }
+  return out;
+}
+const fmtD=d=>d.toLocaleString('en-GB',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+const toLocalInput=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,16);
+
+function loadFile(){
+  const f=$('file').files[0];if(!f)return;
+  const rd=new FileReader();
+  rd.onload=()=>{
+    msgs=parse(rd.result,$('dfmt').value);
+    const box=$('info');box.classList.remove('hidden');
+    if(!msgs.length){box.textContent='No messages found. Check that this is a WhatsApp .txt export and try changing the date order.';return}
+    const ppl=new Set(msgs.map(m=>m.who)).size;
+    box.textContent=`${msgs.length.toLocaleString()} messages from ${ppl} people, ${fmtD(msgs[0].t)} to ${fmtD(msgs[msgs.length-1].t)}.`;
+    $('from').value=toLocalInput(msgs[0].t);$('to').value=toLocalInput(msgs[msgs.length-1].t);
+    count();
+  };
+  rd.readAsText(f);
+}
+$('file').onchange=loadFile;$('dfmt').onchange=loadFile;
+
+function filtered(){
+  if(!msgs.length)return [];
+  const m=$('mode').value,end=msgs[msgs.length-1].t;
+  if(m==='all')return msgs;
+  if(m==='hours'){const s=new Date(end-(+$('hrs').value||6)*36e5);return msgs.filter(x=>x.t>=s)}
+  const f=new Date($('from').value),t=new Date($('to').value);
+  return msgs.filter(x=>x.t>=f&&x.t<=t);
+}
+function count(){const n=filtered().length;$('cnt').textContent=msgs.length?`${n.toLocaleString()} messages in this window.`:''}
+
+// ---------- LLM ----------
+async function llm(system,user){
+  const p=$('prov').value,key=$('key').value.trim(),model=$('model').value.trim()||DEF[p];
+  if(!key)throw new Error('Add your API key in step 1.');
+  for(let a=0;a<3;a++){
+    let r;
+    if(p==='gemini')r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts:[{text:user}]}]})});
+    else r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({model,temperature:.3,messages:[{role:'system',content:system},{role:'user',content:user}]})});
+    if(r.status===429&&a<2){await sleep(10000*(a+1));continue}
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error?.message||('Request failed ('+r.status+').'));
+    return p==='gemini'?(j.candidates?.[0]?.content?.parts||[]).map(x=>x.text).join(''):j.choices[0].message.content;
+  }
+  throw new Error('The free limit was reached. Wait a minute and try again.');
+}
+function chunks(list,size){
+  const out=[];let cur='';
+  for(const m of list){
+    const l=`[${m.t.toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}] ${m.who}: ${m.text}\n`;
+    if(cur.length+l.length>size&&cur){out.push(cur);cur=''}
+    cur+=l.slice(0,size);
+  }
+  if(cur)out.push(cur);return out;
+}
+
+const SYS='You summarise WhatsApp group chats. Write in clear English even if the chat uses other languages. Use short headings and bullet points. Be faithful: never invent facts, names, dates or numbers.';
+const SUM_PROMPT='Summarise this chat. Use these headings where relevant: Overview, Key points, Decisions, Action items (with who and deadline), Open questions, Important dates and numbers. Skip empty headings.';
+
+async function run(){
+  $('err').textContent='';
+  const list=filtered();
+  if(!list.length){$('err').textContent='Upload a chat and pick a window that contains messages.';return}
+  const q=$('q').value.trim(),size=$('prov').value==='gemini'?300000:8000;
+  const parts=chunks(list,size),btn=$('go');
+  btn.disabled=true;
+  try{
+    const range=`${fmtD(list[0].t)} to ${fmtD(list[list.length-1].t)}`;
+    let result;
+    const instr=q?`Answer this question using only the chat below. If the chat does not say, state that clearly.\nQuestion: ${q}`:SUM_PROMPT;
+    if(parts.length===1){btn.textContent='Working…';result=await llm(SYS,`${instr}\n\nChat:\n${parts[0]}`)}
+    else{
+      const partial=[];
+      for(let i=0;i<parts.length;i++){
+        btn.textContent=`Reading part ${i+1} of ${parts.length}…`;
+        partial.push(await llm(SYS,`${q?'Extract everything relevant to this question: '+q:'Summarise this part of a longer chat, keeping decisions, action items, dates and numbers.'}\n\nChat part ${i+1}/${parts.length}:\n${parts[i]}`));
+        if(i<parts.length-1)await sleep(6000);
+      }
+      btn.textContent='Combining…';
+      result=await llm(SYS,`${instr}\n\nThese are notes from consecutive parts of one chat. Merge them into one answer without repeating points.\n\n${partial.map((p,i)=>`Part ${i+1}:\n${p}`).join('\n\n')}`);
+    }
+    lastText=result.trim();
+    lastTitle=(q?'Answer: '+q:'Chat summary')+'\n'+range+' · '+list.length+' messages';
+    $('rt').textContent=q?'Answer':'Summary';
+    $('out').innerHTML=md(lastText);$('res').classList.remove('hidden');$('res').scrollIntoView({behavior:'smooth'});
+  }catch(e){$('err').textContent=e.message}
+  btn.disabled=false;btn.textContent='Summarise';
+}
+$('go').onclick=run;
+
+// ---------- output ----------
+const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function inline(s){return esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>')}
+function md(t){
+  let h='',open=false;
+  for(const l of t.split('\n')){
+    const s=l.trim();
+    if(/^[-*•]\s+/.test(s)){if(!open){h+='<ul>';open=true}h+='<li>'+inline(s.replace(/^[-*•]\s+/,''))+'</li>';continue}
+    if(open){h+='</ul>';open=false}
+    if(!s)continue;
+    if(/^#{1,4}\s/.test(s)||/^\*\*[^*]+\*\*:?$/.test(s))h+='<h3>'+inline(s.replace(/^#+\s*/,'').replace(/^\*\*|\*\*:?$/g,''))+'</h3>';
+    else h+='<p>'+inline(s)+'</p>';
+  }
+  return h+(open?'</ul>':'');
+}
+function shareText(){return lastTitle+'\n\n'+lastText.replace(/\*\*/g,'*')}
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(shareText());$('copy').textContent='Copied'}catch(e){$('copy').textContent='Copy failed'}setTimeout(()=>$('copy').textContent='Copy text',1500)};
+
+function makePDF(){
+  const {jsPDF}=window.jspdf,d=new jsPDF({unit:'pt',format:'a4'});
+  const W=d.internal.pageSize.getWidth(),H=d.internal.pageSize.getHeight(),m=48,mw=W-m*2;
+  const clean=s=>s.replace(/[^\x09\x0A\x20-\x7E\xA0-\xFF]/g,'');
+  let y=m;
+  const line=(txt,size,bold,gap,indent=0)=>{
+    d.setFont('helvetica',bold?'bold':'normal');d.setFontSize(size);
+    for(const w of d.splitTextToSize(clean(txt),mw-indent)){if(y>H-m){d.addPage();y=m}d.text(w,m+indent,y);y+=size*1.4}
+    y+=gap;
+  };
+  const [t1,t2]=lastTitle.split('\n');
+  line(t1,16,true,2);d.setTextColor(110);line(t2,9,false,10);d.setTextColor(20);
+  for(const l of lastText.split('\n')){
+    const s=l.trim();if(!s){y+=4;continue}
+    if(/^[-*•]\s+/.test(s))line('- '+s.replace(/^[-*•]\s+/,'').replace(/\*\*/g,''),10.5,false,2,10);
+    else if(/^#{1,4}\s/.test(s)||/^\*\*[^*]+\*\*:?$/.test(s))line(s.replace(/^#+\s*/,'').replace(/\*\*/g,''),12,true,2);
+    else line(s.replace(/\*\*/g,''),10.5,false,3);
+  }
+  return d;
+}
+$('pdf').onclick=()=>makePDF().save('chat-summary.pdf');
+$('share').onclick=async()=>{
+  try{
+    const blob=makePDF().output('blob'),f=new File([blob],'chat-summary.pdf',{type:'application/pdf'});
+    if(navigator.canShare&&navigator.canShare({files:[f]}))return await navigator.share({files:[f],title:'Chat summary'});
+    if(navigator.share)return await navigator.share({title:'Chat summary',text:shareText()});
+    makePDF().save('chat-summary.pdf');
+  }catch(e){}
+};
+</script>
+
+
+</body></html>
